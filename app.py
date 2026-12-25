@@ -1,13 +1,32 @@
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_from_directory
+from werkzeug.exceptions import HTTPException
+from flask_wtf.csrf import CSRFProtect
 from datetime import datetime
 from config import Config
 from models import db, Recipient, Campaign, ClickLog
 from email_service import EmailService
 import os
+import re
+import csv
+import io
+
+# Basic, pragmatic email check — good enough to reject obviously bad input
+# without trying to fully implement RFC 5322.
+EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+
+
+def normalize_email(value):
+    """Return a cleaned, lowercased email, or None if it is not valid."""
+    if not value:
+        return None
+    email = value.strip().lower()
+    return email if EMAIL_RE.match(email) else None
+
 
 app = Flask(__name__)
 app.config.from_object(Config)
 db.init_app(app)
+csrf = CSRFProtect(app)
 email_service = EmailService()
 
 
@@ -31,6 +50,10 @@ def favicon():
 
 @app.errorhandler(Exception)
 def handle_exception(e):
+    # Let Werkzeug HTTP exceptions (404, 400/CSRF, 405, ...) keep their own
+    # status code instead of being masked as a generic 500.
+    if isinstance(e, HTTPException):
+        return e
     # Log full stack trace to the server log (visible in Vercel logs)
     app.logger.exception('Unhandled exception')
     if app.debug:
@@ -104,8 +127,11 @@ def send_campaign(campaign_id):
         return redirect(url_for('campaign_detail', campaign_id=campaign_id))
     
     template_content = get_email_template(campaign.template_name)
-    sent_count = 0
-    
+
+    # Build one ClickLog + message per recipient, keyed by email so results
+    # from the bulk send can be mapped back to the right log.
+    logs_by_email = {}
+    messages = []
     for recipient in recipients:
         token = ClickLog.generate_token()
         click_log = ClickLog(
@@ -114,24 +140,34 @@ def send_campaign(campaign_id):
             campaign_id=campaign.id
         )
         db.session.add(click_log)
-        
+        logs_by_email[recipient.email] = click_log
+
         tracking_link = f"{Config.BASE_URL}/track/{token}"
         html_content = template_content.format(
             name=recipient.name or 'User',
             tracking_link=tracking_link,
             year=datetime.now().year
         )
-        
-        status_code, _ = email_service.send_email(recipient.email, campaign.subject, html_content)
-        
-        if status_code == 202 or status_code == 200:
-            click_log.email_sent_at = datetime.utcnow()
-            sent_count += 1
-    
+        messages.append({
+            'email': recipient.email,
+            'subject': campaign.subject,
+            'html_content': html_content,
+        })
+
+    results = email_service.send_bulk(messages)
+
+    sent_count = 0
+    for result in results:
+        if result['success']:
+            log = logs_by_email.get(result['email'])
+            if log is not None:
+                log.email_sent_at = datetime.utcnow()
+                sent_count += 1
+
     campaign.status = 'sent'
     campaign.sent_at = datetime.utcnow()
     db.session.commit()
-    
+
     flash(f'Successfully sent {sent_count}/{len(recipients)} emails!', 'success')
     return redirect(url_for('campaign_detail', campaign_id=campaign_id))
 
@@ -143,11 +179,14 @@ def recipients():
 @app.route('/recipients/add', methods=['GET', 'POST'])
 def add_recipient():
     if request.method == 'POST':
-        email = request.form['email']
+        email = normalize_email(request.form.get('email', ''))
+        if not email:
+            flash('Please enter a valid email address.', 'danger')
+            return redirect(url_for('add_recipient'))
         if Recipient.query.filter_by(email=email).first():
             flash(f'Recipient {email} already exists!', 'warning')
             return redirect(url_for('add_recipient'))
-        
+
         recipient = Recipient(
             email=email,
             name=request.form.get('name', ''),
@@ -170,25 +209,42 @@ def import_recipients():
         flash('No file selected!', 'danger')
         return redirect(url_for('recipients'))
     
+    try:
+        content = file.read().decode('utf-8-sig')
+    except UnicodeDecodeError:
+        flash('Could not read file. Please upload a UTF-8 encoded CSV.', 'danger')
+        return redirect(url_for('recipients'))
+
     added = 0
     skipped = 0
-    
-    for line in file.read().decode('utf-8').strip().split('\n'):
-        parts = line.strip().split(',')
-        if len(parts) >= 1 and parts[0]:
-            email = parts[0].strip()
-            name = parts[1].strip() if len(parts) > 1 else ''
-            department = parts[2].strip() if len(parts) > 2 else ''
-            
-            if not Recipient.query.filter_by(email=email).first():
-                recipient = Recipient(email=email, name=name, department=department)
-                db.session.add(recipient)
-                added += 1
-            else:
-                skipped += 1
-    
+    invalid = 0
+    seen = set()
+
+    reader = csv.reader(io.StringIO(content))
+    for row in reader:
+        if not row:
+            continue
+        email = normalize_email(row[0])
+        # Skip a header row (e.g. "email,name,department") and malformed rows.
+        if email is None:
+            invalid += 1
+            continue
+        if email in seen:
+            skipped += 1
+            continue
+        seen.add(email)
+
+        name = row[1].strip() if len(row) > 1 else ''
+        department = row[2].strip() if len(row) > 2 else ''
+
+        if not Recipient.query.filter_by(email=email).first():
+            db.session.add(Recipient(email=email, name=name, department=department))
+            added += 1
+        else:
+            skipped += 1
+
     db.session.commit()
-    flash(f'Imported {added} recipients ({skipped} skipped)', 'success')
+    flash(f'Imported {added} recipients ({skipped} skipped, {invalid} invalid)', 'success')
     return redirect(url_for('recipients'))
 
 @app.route('/track/<token>')
