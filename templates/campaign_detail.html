@@ -111,10 +111,12 @@
             <div class="actions">
                 {% if campaign.status == 'draft' %}
                 <form action="/campaigns/{{ campaign.id }}/send" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                     <button type="submit" class="btn btn-primary">📧 Send Campaign</button>
                 </form>
                 {% endif %}
                 <form action="/api/campaigns/{{ campaign.id }}/delete" method="POST" onsubmit="return confirm('Delete this campaign?')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                     <button type="submit" class="btn btn-danger">🗑️ Delete</button>
                 </form>
             </div>

@@ -89,6 +89,7 @@
                         <td>{{ recipient.click_logs|selectattr('clicked_at', 'defined')|list|length }}</td>
                         <td class="actions">
                             <form action="/api/recipients/{{ recipient.id }}/delete" method="POST" onsubmit="return confirm('Delete this recipient?')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                                 <button type="submit" class="btn btn-danger btn-sm">Delete</button>
                             </form>
                         </td>
@@ -106,6 +107,7 @@
             <div class="import-section">
                 <h4>📁 Bulk Import from CSV</h4>
                 <form action="/recipients/import" method="POST" enctype="multipart/form-data" class="import-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                     <input type="file" name="file" accept=".csv,.txt" required>
                     <button type="submit" class="btn">Import</button>
                 </form>

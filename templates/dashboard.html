@@ -127,6 +127,7 @@
               <a href="/campaigns/{{ campaign.id }}" class="btn">View</a>
               {% if campaign.status == 'draft' %}
               <form action="/campaigns/{{ campaign.id }}/send" method="POST" style="display:inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <button type="submit" class="btn btn-primary">Send</button>
               </form>
               {% endif %}

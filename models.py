@@ -49,7 +49,7 @@ class ClickLog(db.Model):
     __tablename__ = 'click_logs'
     
     id = db.Column(db.Integer, primary_key=True)
-    token = db.Column(db.String(64), unique=True, default=uuid.uuid4().hex)
+    token = db.Column(db.String(64), unique=True, default=lambda: uuid.uuid4().hex)
     recipient_id = db.Column(db.Integer, db.ForeignKey('recipients.id'), nullable=False)
     campaign_id = db.Column(db.Integer, db.ForeignKey('campaigns.id'), nullable=False)
     email_sent_at = db.Column(db.DateTime)
