@@ -122,10 +122,19 @@ def send_campaign(campaign_id):
         flash('No recipients to send to!', 'danger')
         return redirect(url_for('campaign_detail', campaign_id=campaign_id))
     
+    print(
+        f"[send_campaign] campaign={campaign_id} recipients={len(recipients)} "
+        f"smtp_host={Config.SMTP_HOST} smtp_port={Config.SMTP_PORT} "
+        f"smtp_user_set={bool(Config.SMTP_USER)} smtp_password_set={bool(Config.SMTP_PASSWORD)} "
+        f"base_url={Config.BASE_URL}",
+        flush=True,
+    )
+
     if not Config.SMTP_USER or not Config.SMTP_PASSWORD:
+        print("[send_campaign] ABORT: SMTP credentials not configured", flush=True)
         flash('SMTP not configured!', 'danger')
         return redirect(url_for('campaign_detail', campaign_id=campaign_id))
-    
+
     template_content = get_email_template(campaign.template_name)
 
     # Build one ClickLog + message per recipient, keyed by email so results
@@ -163,6 +172,13 @@ def send_campaign(campaign_id):
             if log is not None:
                 log.email_sent_at = datetime.utcnow()
                 sent_count += 1
+
+    failures = [r['email'] for r in results if not r['success']]
+    print(
+        f"[send_campaign] result: attempted={len(messages)} sent={sent_count} "
+        f"failed={len(failures)} failures={failures}",
+        flush=True,
+    )
 
     campaign.status = 'sent'
     campaign.sent_at = datetime.utcnow()

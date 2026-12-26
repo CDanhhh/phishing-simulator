@@ -51,8 +51,13 @@ class EmailService:
         results = []
         try:
             server = self._connect()
+            print(
+                f"[email] SMTP connection opened to {self.smtp_host}:{self.smtp_port} "
+                f"as {self.smtp_user}",
+                flush=True,
+            )
         except Exception as e:
-            print(f"Error opening SMTP connection: {e}")
+            print(f"Error opening SMTP connection to {self.smtp_host}:{self.smtp_port}: {e}", flush=True)
             return [
                 {'email': r['email'], 'status': 500, 'success': False}
                 for r in recipients_data
